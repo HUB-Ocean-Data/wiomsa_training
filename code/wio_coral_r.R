@@ -22,6 +22,7 @@ pacman::p_load(arcpullr,
                fs,
                h3,
                janitor,
+               leaflet,
                mapview,
                odp,
                pangaear,
@@ -30,8 +31,10 @@ pacman::p_load(arcpullr,
                tidyverse)
 
 ############################
+############################
 
 # function
+## will make data be on ODP
 odp_function <- function(odp_ready_data, uuid){
   # connect to ODP
   odp_api_key <- Sys.getenv("odp_api_key")
@@ -71,6 +74,7 @@ odp_function <- function(odp_ready_data, uuid){
 }
 
 ############################
+############################
 
 # ODP
 ## connect to client
@@ -95,6 +99,7 @@ str(gustav_polygon)
 dplyr::glimpse(gustav_polygon)
 names(gustav_polygon)
 
+############################
 
 # build study area
 ## Western Indian Ocean
@@ -181,8 +186,8 @@ sf::st_crs(mus_bbox, parameters = TRUE)$units_gdal
 mapview::mapView(mus_bbox)
 
 ############################
+############################
 
-# inspect data
 ## create a directory (will likely be within your working directory)
 fs::dir_create("data")
 
@@ -190,7 +195,7 @@ fs::dir_create("data")
 ## you might have to change this path directory for your computer
 download_path <- "data"
 
-# load data
+# habitat data
 ## coral data (https://rcoe-geoportal.rcmrd.org/datasets/rcmrd::mauritius-coral-reefs/about)
 ### REST service: https://services6.arcgis.com/zOnyumh63cMmLBBH/arcgis/rest/services/Mauritius_Coral_Reefs/FeatureServer/0 
 coral <- arcpullr::get_spatial_layer("https://services6.arcgis.com/zOnyumh63cMmLBBH/arcgis/rest/services/Mauritius_Coral_Reefs/FeatureServer/0") %>%
@@ -267,6 +272,7 @@ reef_polygons <- sf::st_read(dsn = "data/Shapefiles/GRID_polygons84.shp") %>%
   sf::st_make_valid()
 
 ############################
+############################
 
 # limit data to study regions
 ## Western Indian Ocean
@@ -277,12 +283,19 @@ reef_wio <- reef_polygons %>%
                       clip = wio_bbox)
 
 wio_map <- mapview::mapView(reef_wio,
+                            # outline color
                             color = "coral",
+                            # fill color
                             col.regions = "coral") +
+  # Western Indian Ocean boundary box
   mapview::mapView(wio_bbox,
+                   # transparency
                    alpha.regions = 0.1,
+                   # legend
                    legend = F) +
+  # reef data
   mapview::mapView(reef_polygons,
+                   # fill color
                    col.regions = "#F0B778")
 
 wio_bbox_map <- wio_map@map %>%
@@ -362,6 +375,7 @@ gustav_map <- mapview::mapView(gustav_reef,
 gustav_map
 
 ############################
+############################
 
 ## prepare the data for ODP
 reef_wio_odp <- reef_wio %>%
@@ -380,6 +394,7 @@ gustav_coral_odp <- gustav_coral %>%
 
 # ODP
 ## load in datasets (see https://app.hubocean.earth/)
+### GRID points (Dawson et al. 2025)
 reef_points_odp <- reef_points %>%
   # need to prepare data for ODP (dates are as POSIXct, but ODP needs them as character)
   dplyr::mutate(start_date = as.character(start_date),
@@ -390,6 +405,7 @@ reef_points_odp <- reef_points %>%
   odp_function(odp_ready_data = .,
                uuid = "8088dc37-9ca0-4da1-b99e-1263d258cc29")
 
+### GRID polygons (Dawson et al. 2025) 
 reef_polygons_odp <- reef_polygons %>%
   # make geometry a character
   dplyr::mutate(geometry = sf::st_as_text(geometry)) %>%
@@ -397,6 +413,7 @@ reef_polygons_odp <- reef_polygons %>%
   odp_function(odp_ready_data = .,
                uuid = "6a855c12-7554-4ea7-abf8-4762ef688fdb")
 
+### Mauritius coral data
 coral_odp <- coral %>%
   # make geometry a character
   dplyr::mutate(geometry = sf::st_as_text(geoms)) %>%
@@ -406,21 +423,22 @@ coral_odp <- coral %>%
   odp_function(odp_ready_data = .,
                uuid = "0733207f-8937-4326-b6a6-50e60745b943")
 
+### created data in Gustav's polygon
 odp_gustav_coral <- odp_function(odp_ready_data = gustav_coral_odp,
                                  uuid = "d323dea7-2a4b-4722-bc69-4a32f7fa948d")
 
 ############################
+############################
 
-# aggregate based on H3 grid (https://h3geo.org)
-agg <- aggregate(gustav_coral_odp$table$aggregate
+# make data as a table for aggregation
+agg_table <- client$dataset("d323dea7-2a4b-4722-bc69-4a32f7fa948d")$table
+
+# aggregate based on a H3 level (only works for ODP hosted data)
+agg <- agg_table$aggregate(
   # group at h3 level (can be anywhere between 1 and 15)
   group_by = "h3(geometry, 6)",
   # aggregate based on a field (e.g., geometry) and a summary function (e.g., count, sum, max, min, avg)
-  aggr = list(geometry = "count")
-)
-
-# update "agg" dataframe for better field names
-agg <- agg %>%
+  aggr = list(geometry = "count")) %>%
   # change the name of the "geometry" field to be "count"
   dplyr::rename("count" = "geometry")
 
@@ -442,6 +460,8 @@ h3_sf <- h3_indexes %>%
                    y = agg,
                    # field to join the two tables by
                    by = "group")
+
+############################
 
 # visualize H3 hexagons with coral data
 coral_maps <- mapview::mapView(gustav_reef,
@@ -476,6 +496,9 @@ coral_maps <- mapview::mapView(gustav_reef,
 
 # view coral data and study area as interactive map
 coral_maps
+
+############################
+############################
 
 # calculate end time and print time difference
 print(Sys.time() - start) # print how long it takes to calculate
